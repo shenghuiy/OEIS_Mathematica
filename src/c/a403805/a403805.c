@@ -3,7 +3,10 @@
    for longer runs; the method is described in docs/A403805.md.
 
    cc -O3 -march=native -o a403805 a403805.c        (GCC or Clang)
-   ./a403805 nmax [r]                               (r = 3 by default; prints "n a(n)" lines, as in a b-file) */
+   ./a403805 nmax [r]                               (r = 3 by default; prints "n a(n)" lines, as in a b-file)
+
+   The same file built as a shared library in build/ serves src/wolfram/A403805.wl (.so on Linux; from the repository root):
+   mkdir -p build && cc -O3 -shared -fPIC -o build/a403805.dylib src/c/a403805/a403805.c */
 
 #include <stdint.h>
 #include <stdio.h>
@@ -14,6 +17,12 @@
 #define WORDS 4
 #endif
 #define MAXN (64 * WORDS - 1)
+
+#ifdef _WIN32
+#define EXPORT __declspec(dllexport)
+#else
+#define EXPORT
+#endif
 
 typedef struct { uint64_t w[WORDS]; } Bits;
 
@@ -91,6 +100,50 @@ static int extend(int *chosen, int len, Bits cand, int need)
    return 0;
 }
 
+/* One term: builds the masks of n, then sets size[n]. Terms 1..n-1 must be done. Returns 1 if size[n] is a new record,
+   when chosen[0..size[n]-1] is a subset of that size, 0 if it is not, and -1 when out of memory. */
+static int step(int n, int *chosen)
+{
+   Bits cand = {{0}};
+   int found;
+   nbr[n] = calloc((size_t) n + 1, sizeof(Bits));
+   if (!nbr[n]) return -1;
+   for (int y = 1; y < n; ++y)
+   {
+      int g = gcd(n, y);
+      gcds[n][y] = gcds[y][n] = (uint16_t) g;
+      nbr[n][g].w[y >> 6] |= UINT64_C(1) << (y & 63);
+      cand.w[y >> 6] |= UINT64_C(1) << (y & 63);
+   }
+   chosen[0] = n;
+   /* the size grows by at most 1, and only through a subset that contains n */
+   found = extend(chosen, 1, cand, size[n - 1]);
+   size[n] = size[n - 1] + found;
+   return found;
+}
+
+/* The library entry point, called by src/wolfram/A403805.wl. Writes the terms for n = 1..nmax to sizes[0..nmax-1] and
+   an optimal subset of {1..nmax}, largest element first, to subset, which must have room for nmax numbers.
+   Returns the size of that subset, or -1 for order < 3 or nmax outside 1..MAXN, or -2 when out of memory.
+   It works in static arrays, so only one call may run at a time. */
+EXPORT int a403805_list(int order, int nmax, int *sizes, int *subset)
+{
+   int chosen[MAXN + 1], result = 0;
+   if (order < 3 || nmax < 1 || nmax > MAXN) return -1;
+   r = order;
+   for (int n = 1; n <= nmax; ++n)
+   {
+      int found = step(n, chosen);
+      if (found < 0) { result = -2; break; }
+      if (found)
+         for (int i = 0; i < size[n]; ++i) subset[i] = chosen[i];
+      sizes[n - 1] = size[n];
+      result = size[n];
+   }
+   for (int n = 1; n <= nmax; ++n) { free(nbr[n]); nbr[n] = NULL; }
+   return result;
+}
+
 int main(int argc, char **argv)
 {
    int nmax = argc > 1 ? atoi(argv[1]) : 0, chosen[MAXN + 1];
@@ -102,19 +155,7 @@ int main(int argc, char **argv)
    }
    for (int n = 1; n <= nmax; ++n)
    {
-      Bits cand = {{0}};
-      nbr[n] = calloc((size_t) n + 1, sizeof(Bits));
-      if (!nbr[n]) { fprintf(stderr, "out of memory\n"); return 1; }
-      for (int y = 1; y < n; ++y)
-      {
-         int g = gcd(n, y);
-         gcds[n][y] = gcds[y][n] = (uint16_t) g;
-         nbr[n][g].w[y >> 6] |= UINT64_C(1) << (y & 63);
-         cand.w[y >> 6] |= UINT64_C(1) << (y & 63);
-      }
-      chosen[0] = n;
-      /* the size grows by at most 1, and only through a subset that contains n */
-      size[n] = size[n - 1] + extend(chosen, 1, cand, size[n - 1]);
+      if (step(n, chosen) < 0) { fprintf(stderr, "out of memory\n"); return 1; }
       printf("%d %d\n", n, size[n]);
       fflush(stdout);
    }
