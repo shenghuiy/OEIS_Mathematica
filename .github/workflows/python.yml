@@ -15,8 +15,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 3.9: oldest checked (the port needs math.comb, 3.8+); 3.13: current
-        python: ['3.9', '3.13']
+        # 3.12: minimum supported; 3.13: current
+        python: ['3.12', '3.13']
     steps:
       - uses: actions/checkout@v4
 
